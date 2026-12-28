@@ -1,16 +1,18 @@
 # Preview
 
-Preview is a proposed Go controller that gives each GitHub pull request its own HTTPS endpoint on Google Kubernetes Engine (GKE). Reviewers can test changes side by side without overwriting a shared staging deployment.
+Preview is a proposed Go controller for pull request environments on Google Kubernetes Engine (GKE). Each GitHub pull request gets a dedicated HTTPS endpoint so reviewers can test changes side by side.
 
-For example, PR #42 gets `https://pr-42.dev.example.com`. The URL stays the same across commits. Closing or merging the pull request removes its environment.
+For example, PR #42 keeps the same URL, `https://pr-42.dev.example.com`, across commits. When the PR closes or merges, the controller removes its environment.
 
-> **Design stage.** This repository documents the architecture and controller behavior. The Go controller and Terraform configuration are planned.
+> **Status** · Design phase. The diagrams and workflows describe the planned behavior.
 
 ## Architecture
 
-The initial design targets one trusted repository and one stateless application. Each pull request gets a Kubernetes namespace with its own Deployment, Service, and HTTPRoute. All previews share a cluster and an HTTPS Gateway.
+The initial design supports one stateless application in a trusted repository. Each preview has its own Kubernetes namespace, Deployment, Service, and HTTPRoute. All previews share a cluster and an HTTPS Gateway.
 
 ![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
+
+PR #42 points to commit B (purple) while GKE still serves A (green). The controller checks that B passed its build before updating the deployment. [Architecture source](docs/diagrams/architecture.excalidraw)
 
 | Component | Responsibility |
 | --- | --- |
@@ -22,8 +24,6 @@ The initial design targets one trusted repository and one stateless application.
 
 ## Deployment lifecycle
 
-The pull request identifies the environment. The commit identifies the revision that should be running.
-
 1. **Build.** GitHub Actions publishes an image and associates its digest with the commit.
 2. **Reconcile.** The controller checks that the pull request is still open and the build matches its current commit. It creates or updates the workload using the image digest.
 3. **Verify.** The controller waits for the rollout and checks that the preview URL serves the expected revision before reporting success on GitHub.
@@ -32,13 +32,17 @@ The pull request identifies the environment. The commit identifies the revision 
 <details>
 <summary>Deployment sequence for PR #42</summary>
 
-![Sequence from building commit B through verifying the deployed revision and posting the preview URL on GitHub.](docs/diagrams/sequence.png)
+The preview returns `200 OK` at both 3:03 PM and 3:04 PM. Only the second response identifies commit B, so the controller waits until then to report success.
+
+![Timeline showing the preview serving A at 3:03 PM and B at 3:04 PM, when the controller reports success.](docs/diagrams/sequence.png)
+
+[Deployment sequence source](docs/diagrams/sequence.excalidraw)
 
 </details>
 
 ## Failure recovery
 
-The controller reconstructs state from GitHub and Kubernetes after a restart. It checks both open pull requests and namespaces it owns so it can recover even if it missed a closure event.
+After a restart, the controller checks both open pull requests and the namespaces it owns. This lets it find previews whose pull requests closed while it was offline.
 
 | Scenario | Expected behavior |
 | --- | --- |
@@ -53,10 +57,6 @@ The controller reconstructs state from GitHub and Kubernetes after a restart. It
 
 ![Transitions from waiting to deployment, readiness, failure, retry, and deletion.](docs/diagrams/lifecycle.png)
 
+[Controller state diagram source](docs/diagrams/lifecycle.excalidraw)
+
 </details>
-
-## Editable diagrams
-
-[Architecture](docs/diagrams/architecture.excalidraw) · [Deployment sequence](docs/diagrams/sequence.excalidraw) · [Controller states](docs/diagrams/lifecycle.excalidraw)
-
-Open a source file in [Excalidraw](https://excalidraw.com/). After editing, save the source and export a 2× PNG with a light background and the same base name in `docs/diagrams/`.
