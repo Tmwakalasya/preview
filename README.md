@@ -1,45 +1,62 @@
 # Preview
 
-A design for a Go controller that gives each pull request a temporary HTTPS endpoint on Google Kubernetes Engine (GKE).
+Preview is a proposed Go controller that gives each GitHub pull request its own HTTPS endpoint on Google Kubernetes Engine (GKE). Reviewers can test changes side by side without overwriting a shared staging deployment.
 
-Open PR #42 and a reviewer gets `https://pr-42.dev.example.com`. Push commit B and the URL stays the same. Close the PR and the controller removes its namespace. The example assumes one trusted repository, one stateless application and one shared cluster.
+For example, PR #42 gets `https://pr-42.dev.example.com`. The URL stays the same across commits. Closing or merging the pull request removes its environment.
 
-**Status** · Design only. You can explore the controller’s behavior without a cloud account.
+> **Design stage.** This repository documents the architecture and controller behavior. The Go controller and Terraform configuration are planned.
 
-## 1. Who owns what?
+## Architecture
 
-GitHub records the PR’s current commit. GitHub Actions builds that commit and records the image digest. Kubernetes reports what is running. The Go controller compares these observations and decides what must change.
+The initial design targets one trusted repository and one stateless application. Each pull request gets a Kubernetes namespace with its own Deployment, Service, and HTTPRoute. All previews share a cluster and an HTTPS Gateway.
 
-![Architecture showing the build path, Go controller, shared Gateway and PR namespace](docs/diagrams/architecture.png)
+![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
 
-[Editable architecture](docs/diagrams/architecture.excalidraw)
+| Component | Responsibility |
+| --- | --- |
+| GitHub | Records the pull request state, current commit, and deployment status. |
+| GitHub Actions | Builds the commit, pushes the image to Artifact Registry, and records its digest. |
+| Go controller | Compares the pull request with the running environment, applies changes, and reports readiness. |
+| GKE | Runs the application and routes each preview hostname to its Service. |
+| Terraform | Provisions the infrastructure shared across previews. |
 
-## 2. When is a preview ready?
+## Deployment lifecycle
 
-Suppose the build for A finishes after the build for B. The controller checks the current PR head before applying a build. If GitHub still reports B, the late result for A is irrelevant. A successful image build alone cannot prove that the reviewer’s URL serves B.
+The pull request identifies the environment. The commit identifies the revision that should be running.
 
-![Sequence from the build of B to a revision check through the preview URL](docs/diagrams/sequence.png)
+1. **Build.** GitHub Actions publishes an image and associates its digest with the commit.
+2. **Reconcile.** The controller checks that the pull request is still open and the build matches its current commit. It creates or updates the workload using the image digest.
+3. **Verify.** The controller waits for the rollout and checks that the preview URL serves the expected revision before reporting success on GitHub.
+4. **Clean up.** Once GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies that it is gone.
 
-[Editable deployment sequence](docs/diagrams/sequence.excalidraw)
+<details>
+<summary>Deployment sequence for PR #42</summary>
 
-## 3. What if the controller crashes?
+![Sequence from building commit B through verifying the deployed revision and posting the preview URL on GitHub.](docs/diagrams/sequence.png)
 
-The controller can recover by reading GitHub and Kubernetes again. It needs to inspect the namespaces it owns as well as open PRs. Otherwise, a PR closed during an outage would disappear from the open list and leave its namespace behind.
+</details>
 
-![Controller states for a new build, a failed rollout, a missing deployment and a closed PR](docs/diagrams/lifecycle.png)
+## Failure recovery
 
-[Editable controller states](docs/diagrams/lifecycle.excalidraw)
+The controller reconstructs state from GitHub and Kubernetes after a restart. It checks both open pull requests and namespaces it owns so it can recover even if it missed a closure event.
 
-## First session
+| Scenario | Expected behavior |
+| --- | --- |
+| The build for commit A finishes after the build for B | Ignore A if B is still the current commit. |
+| A rollout times out | Mark the deployment as failed for that commit. |
+| A Deployment disappears while its PR is open | Recreate it from the successful build for the current commit. |
+| GitHub times out when the controller checks a PR | Keep the namespace until GitHub confirms the PR is closed. |
+| A PR closes while the controller is offline | On restart, confirm closure and remove any remaining preview resources. |
 
-Read §4.4, *Structs*, in *The Go Programming Language*. Then work through this case on paper.
+<details>
+<summary>Controller states and recovery paths</summary>
 
-1. The controller creates namespace `pr-42` and crashes before creating the Service.
-2. The developer closes PR #42 while the controller is offline.
-3. The controller restarts. Kubernetes returns the namespace, but GitHub times out.
+![Transitions from waiting to deployment, readiness, failure, retry, and deletion.](docs/diagrams/lifecycle.png)
 
-**What does the controller know for sure?** Sketch the information it needs to decide whether to create, wait or delete. Repeat the exercise with a confirmed closure, then with a second restart after cleanup.
+</details>
 
-## Editing the drawings
+## Editable diagrams
 
-Open [Excalidraw](https://excalidraw.com/) and drag in a local `.excalidraw` file from [docs/diagrams](docs/diagrams/). Save your changes back to that file. Export a matching light-background PNG at 2× under the same base name to update the illustrations above.
+[Architecture](docs/diagrams/architecture.excalidraw) · [Deployment sequence](docs/diagrams/sequence.excalidraw) · [Controller states](docs/diagrams/lifecycle.excalidraw)
+
+Open a source file in [Excalidraw](https://excalidraw.com/). After editing, save the source and export a 2× PNG with a light background and the same base name in `docs/diagrams/`.
