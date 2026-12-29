@@ -20,6 +20,13 @@ type PullRequestKey struct {
 	PRNumber int
 }
 
+type Build struct {
+	Repository string
+	PRNumber   int
+	CommitSHA  string
+	Succeeded  bool
+}
+
 var (
 	errInvalidPullRequestKey = errors.New("repository name is required and PR number must be positive")
 	errPullRequestNotFound   = errors.New("pull request not found")
@@ -36,4 +43,15 @@ func fetchPullRequest(prs map[PullRequestKey]PullRequest, repoName string, prNum
 		return PullRequest{}, errPullRequestNotFound
 	}
 	return pr, nil
+}
+
+func shouldDeploy(pr PullRequest, build Build) bool {
+	return pr.IsOpen &&
+		build.Succeeded &&
+		pr.Repository != "" &&
+		pr.Repository == build.Repository &&
+		pr.PRNumber > 0 &&
+		pr.PRNumber == build.PRNumber &&
+		pr.CommitSHA != "" &&
+		pr.CommitSHA == build.CommitSHA
 }

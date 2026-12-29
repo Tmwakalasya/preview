@@ -45,3 +45,60 @@ func TestFetchPullRequestValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldDeployMatchingBuild(t *testing.T) {
+	tests := []struct {
+		name     string
+		repo     string
+		prNumber int
+		sha      string
+		want     bool
+	}{
+		{"valid match", "payments-api", 1, "abc123", true},
+		{"empty repository", "", 1, "abc123", false},
+		{"zero PR number", "payments-api", 0, "abc123", false},
+		{"negative PR number", "payments-api", -1, "abc123", false},
+		{"empty commit SHA", "payments-api", 1, "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pr := PullRequest{Repository: tt.repo, PRNumber: tt.prNumber, CommitSHA: tt.sha, IsOpen: true}
+			build := Build{Repository: tt.repo, PRNumber: tt.prNumber, CommitSHA: tt.sha, Succeeded: true}
+			if got := shouldDeploy(pr, build); got != tt.want {
+				t.Errorf("shouldDeploy() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShouldDeployRejectsIneligibleBuild(t *testing.T) {
+	pr := PullRequest{Repository: "payments-api", PRNumber: 42, CommitSHA: "abc123", IsOpen: true}
+	build := Build{Repository: "payments-api", PRNumber: 42, CommitSHA: "abc123", Succeeded: true}
+
+	closed := pr
+	closed.IsOpen = false
+	failed, otherRepo, otherPR, stale := build, build, build, build
+	failed.Succeeded = false
+	otherRepo.Repository = "auth-service"
+	otherPR.PRNumber = 43
+	stale.CommitSHA = "def456"
+
+	for _, tt := range []struct {
+		name  string
+		pr    PullRequest
+		build Build
+	}{
+		{"closed PR", closed, build},
+		{"failed build", pr, failed},
+		{"different repository", pr, otherRepo},
+		{"different PR", pr, otherPR},
+		{"outdated commit", pr, stale},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if shouldDeploy(tt.pr, tt.build) {
+				t.Error("shouldDeploy() = true, want false")
+			}
+		})
+	}
+}
