@@ -27,6 +27,12 @@ type Build struct {
 	Succeeded  bool
 }
 
+type Deployment struct {
+	Key       PullRequestKey
+	CommitSHA string
+	IsReady   bool
+}
+
 var (
 	errInvalidPullRequestKey = errors.New("repository name is required and PR number must be positive")
 	errPullRequestNotFound   = errors.New("pull request not found")
@@ -54,4 +60,10 @@ func shouldDeploy(pr PullRequest, build Build) bool {
 		pr.PRNumber == build.PRNumber &&
 		pr.CommitSHA != "" &&
 		pr.CommitSHA == build.CommitSHA
+}
+
+// fetchDeployment reports whether a deployment exists, regardless of its readiness.
+func fetchDeployment(deployments map[PullRequestKey]Deployment, key PullRequestKey) (Deployment, bool) {
+	deployment, ok := deployments[key]
+	return deployment, ok
 }

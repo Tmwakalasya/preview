@@ -102,3 +102,35 @@ func TestShouldDeployRejectsIneligibleBuild(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchDeployment(t *testing.T) {
+	payments := PullRequestKey{RepoName: "payments-api", PRNumber: 42}
+	auth := PullRequestKey{RepoName: "auth-service", PRNumber: 42}
+	ready := Deployment{Key: payments, CommitSHA: "abc123", IsReady: true}
+	starting := Deployment{Key: auth, CommitSHA: "def456", IsReady: false}
+	deployments := map[PullRequestKey]Deployment{
+		payments: ready,
+		auth:     starting,
+	}
+
+	tests := []struct {
+		name   string
+		key    PullRequestKey
+		want   Deployment
+		wantOK bool
+	}{
+		{"ready deployment", payments, ready, true},
+		{"same PR number in another repo, still starting", auth, starting, true},
+		{"missing PR", PullRequestKey{RepoName: "payments-api", PRNumber: 43}, Deployment{}, false},
+		{"missing repository", PullRequestKey{RepoName: "billing-api", PRNumber: 42}, Deployment{}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := fetchDeployment(deployments, tt.key)
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("fetchDeployment(%+v) = (%+v, %t), want (%+v, %t)", tt.key, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
