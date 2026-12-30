@@ -8,6 +8,8 @@ Preview is a Go project for teams that want to review changes without competing 
 
 **Current status** · The Go reconciler creates, updates and removes previews in memory. GitHub integration, Kubernetes deployments and HTTPS routing are planned.
 
+[Explore the controller](https://tmwakalasya.github.io/preview/) to see how PR status, build results and deployment readiness affect the next action.
+
 ## Run the tests
 
 Use Go 1.25 or later from the repository root. The tests run locally without a cluster or cloud credentials.

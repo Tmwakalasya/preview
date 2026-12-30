@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'"
+    />
+    <meta
+      name="description"
+      content="Explore how Preview’s Go controller handles pull request builds, rollouts and cleanup using 24 examples recorded from the in-memory reconciler."
+    />
+    <title>How Preview works · Preview Docs</title>
+    <link rel="icon" href="brand/preview.png" />
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <body>
+    <svg class="icons" aria-hidden="true">
+      <defs>
+        <symbol viewBox="0 0 24 24" id="ext"><path d="M6 18 18 6M7 6h11v11" /></symbol>
+        <symbol viewBox="0 0 24 24" id="pr">
+          <circle cx="5" cy="5" r="2.5" />
+          <circle cx="5" cy="19" r="2.5" />
+          <circle cx="19" cy="19" r="2.5" />
+          <path d="M5 7.5v9M19 16.5V9a4 4 0 0 0-4-4h-4m3-3-3 3 3 3" />
+        </symbol>
+        <symbol viewBox="0 0 24 24" id="box">
+          <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7 5l9 5" />
+        </symbol>
+        <symbol viewBox="0 0 24 24" id="undo"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7" /></symbol>
+        <symbol viewBox="0 0 24 24" id="arr"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="#overview"
+          ><img src="brand/preview.png" alt="" />Preview<i></i><span>Docs</span></a
+        >
+        <a class="repo" href="https://github.com/Tmwakalasya/preview" target="_blank" rel="noopener"
+          >View on GitHub <svg aria-hidden="true"><use href="#ext" /></svg
+        ></a>
+      </div>
+    </header>
+    <div class="wrap layout">
+      <aside>
+        <nav aria-label="On this page">
+          <h2>Controller</h2>
+          <a href="#overview" aria-current="location">Overview</a>
+          <a href="#explorer"
+            ><span class="long">Decision explorer</span><span class="compact">Explorer</span></a
+          >
+          <a href="#retries"
+            ><span class="long">Repeated events</span><span class="compact">Replays</span></a
+          >
+          <a href="#tests"
+            ><span class="long">Run the tests</span><span class="compact">Tests</span></a
+          >
+          <h2>Design</h2>
+          <a href="#gke"
+            ><span class="long">GKE architecture</span><span class="compact">GKE design</span></a
+          >
+          <h2>Source</h2>
+          <a
+            href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/reconcile.go#L15-L48"
+            target="_blank"
+            rel="noopener"
+            >Reconciler <svg aria-hidden="true"><use href="#ext" /></svg
+          ></a>
+          <a
+            href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/pullrequest.go#L54-L63"
+            target="_blank"
+            rel="noopener"
+            >Build checks <svg aria-hidden="true"><use href="#ext" /></svg
+          ></a>
+        </nav>
+      </aside>
+      <main>
+        <section id="overview">
+          <h1>How Preview works</h1>
+          <p class="lead">
+            Preview models one review environment per pull request. The goal is a stable link that
+            follows the latest successful build until the PR closes.
+          </p>
+          <p>
+            The Go controller runs in memory. It compares the desired revision with the stored
+            deployment and decides what to change. This is <strong>reconciliation</strong>.
+          </p>
+        </section>
+        <section id="explorer">
+          <noscript
+            >Enable JavaScript to explore the controller decisions. The examples and architecture
+            guide below work without it.</noscript
+          >
+          <div class="headline">
+            <h2>Decision explorer</h2>
+            <span class="meta">In-memory model</span>
+          </div>
+          <figure>
+            <div class="demo">
+              <div class="row top">
+                <div class="path">
+                  <svg aria-hidden="true"><use href="#pr" /></svg>payments-api #42
+                  <code>head def456</code>
+                </div>
+                <button id="reset" class="plain">
+                  <svg aria-hidden="true"><use href="#undo" /></svg>Reset
+                </button>
+              </div>
+              <div class="controls">
+                <div class="group" role="radiogroup" aria-label="Pull request">
+                  <span class="label">Pull request</span>
+                  <div class="choices">
+                    <label
+                      ><input type="radio" name="prstate" value="open" checked /><span
+                        >Open</span
+                      ></label
+                    ><label
+                      ><input type="radio" name="prstate" value="closed" /><span
+                        >Closed</span
+                      ></label
+                    >
+                  </div>
+                </div>
+                <div class="group" role="radiogroup" aria-label="Build">
+                  <span class="label">Build</span>
+                  <div class="choices">
+                    <label
+                      ><input type="radio" name="build" value="passed" checked /><span
+                        >Passed</span
+                      ></label
+                    ><label
+                      ><input type="radio" name="build" value="stale" /><span>Stale</span></label
+                    ><label
+                      ><input type="radio" name="build" value="failed" /><span>Failed</span></label
+                    >
+                  </div>
+                </div>
+                <div class="group" role="radiogroup" aria-label="Deployment">
+                  <span class="label">Deployment</span>
+                  <div class="choices">
+                    <label
+                      ><input type="radio" name="deployment" value="missing" /><span
+                        >Missing</span
+                      ></label
+                    ><label
+                      ><input type="radio" name="deployment" value="older" checked /><span
+                        >Older</span
+                      ></label
+                    ><label
+                      ><input type="radio" name="deployment" value="starting" /><span
+                        >Starting</span
+                      ></label
+                    ><label
+                      ><input type="radio" name="deployment" value="ready" /><span
+                        >Ready</span
+                      ></label
+                    >
+                  </div>
+                </div>
+              </div>
+              <div aria-live="polite" aria-atomic="true">
+                <div class="flow">
+                  <div class="node">
+                    <svg aria-hidden="true"><use href="#box" /></svg>
+                    <div class="cap">Before</div>
+                    <b id="prev"></b><code id="prevsha"></code>
+                  </div>
+                  <div class="action"><span id="decision"></span><i></i></div>
+                  <div class="node after">
+                    <svg aria-hidden="true"><use href="#box" /></svg>
+                    <div class="cap">After</div>
+                    <b id="next"></b><code id="nextsha"></code>
+                  </div>
+                </div>
+                <div class="row result">
+                  <p id="why"></p>
+                  <button class="primary" id="step">
+                    Run again <svg aria-hidden="true"><use href="#arr" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <figcaption>
+              Change any input to see one decision. <strong>Run again</strong> uses the result as
+              the next starting point. All 24 outcomes were recorded from
+              <a
+                href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/reconcile.go#L15-L48"
+                >reconcile.go</a
+              >.
+            </figcaption>
+            <div id="notice" role="status"></div>
+          </figure>
+        </section>
+        <section id="retries" class="bodypart">
+          <h2>What happens on the next pass?</h2>
+          <p>
+            A missing deployment has two possible meanings. An open PR with a successful build for
+            its latest commit needs a preview. For a closed PR, an empty slot means cleanup already
+            worked.
+          </p>
+          <details>
+            <summary>Why can cleanup return two different actions?</summary>
+            <p>
+              Set the PR to <strong>Closed</strong> with a <strong>Ready</strong> deployment. The
+              controller removes the preview and returns <code>delete</code>. Run it again and it
+              returns <code>none</code>. The stored state after each call is identical. That makes
+              cleanup idempotent. The
+              <a
+                href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/reconcile_test.go#L60-L93"
+                >cleanup test</a
+              >
+              also verifies that PR #42 in another repository keeps its preview.
+            </p>
+          </details>
+          <details>
+            <summary>What if an older build finishes last?</summary>
+            <p>
+              A build of <code>abc123</code> can pass after the PR has moved to <code>def456</code>.
+              The
+              <a
+                href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/pullrequest.go#L54-L63"
+                >build check</a
+              >
+              compares the commit, repository and PR number. A mismatch leaves the current preview
+              alone.
+            </p>
+          </details>
+          <details>
+            <summary>How does a missing preview come back?</summary>
+            <p>
+              If an open PR loses its deployment, replaying a successful build for the current
+              revision recreates it. The
+              <a
+                href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/reconcile_test.go#L8-L37"
+                >repeated build test</a
+              >
+              simulates removal and checks that the replacement starts unready.
+            </p>
+          </details>
+          <details>
+            <summary>What if the PR lookup fails?</summary>
+            <p>
+              Only a confirmed closure should trigger cleanup. A caller that receives a
+              <a
+                href="https://github.com/Tmwakalasya/preview/blob/ff0417c2687a473df56c2ef4c5446aaf8cca6e5b/pullrequest.go#L41-L52"
+                >lookup error</a
+              >
+              must stop before reconciliation. The explorer assumes a known PR state. Live GitHub
+              lookups are planned.
+            </p>
+          </details>
+        </section>
+        <section id="tests" class="bodypart">
+          <h2>Run the tests</h2>
+          <p>
+            From a local copy of <a href="https://github.com/Tmwakalasya/preview">Preview</a>, use
+            Go 1.25 or newer. The tests run without a cloud account or Kubernetes cluster.
+          </p>
+          <div class="code">
+            <span>$</span><code>go test -v -run '^TestReconcile' ./...</code
+            ><button class="plain copy">Copy</button>
+          </div>
+          <p>The full suite also covers PR lookup and build validation.</p>
+          <div class="code">
+            <span>$</span><code>go test ./...</code><button class="plain copy">Copy</button>
+          </div>
+        </section>
+        <section id="gke" class="bodypart">
+          <h2>Planned GKE architecture</h2>
+          <p>
+            The first deployment target is a single stateless app on Google Kubernetes Engine. Each
+            PR will have its own namespace. A shared HTTPS Gateway will route reviewers to the right
+            Service by hostname.
+          </p>
+          <details open>
+            <summary>From a commit to a review URL</summary>
+            <p>
+              GitHub Actions will publish an image to Artifact Registry. The controller will deploy
+              the verified revision by digest. The shared Gateway will use the PR hostname to direct
+              requests to the new pods.
+            </p>
+            <a
+              class="art"
+              href="diagrams/architecture.png"
+              target="_blank"
+              rel="noopener"
+              aria-label="Open full diagram for From a commit to a review URL"
+              ><img
+                loading="lazy"
+                src="diagrams/architecture.png"
+                alt="From a commit to a review URL"
+            /></a>
+          </details>
+          <details>
+            <summary>Verifying the revision</summary>
+            <p>
+              A URL can return 200 OK while serving the previous commit. The controller will wait
+              until the response confirms the new revision before announcing success.
+            </p>
+            <a
+              class="art"
+              href="diagrams/sequence.png"
+              target="_blank"
+              rel="noopener"
+              aria-label="Open full diagram for Verifying the revision"
+              ><img loading="lazy" src="diagrams/sequence.png" alt="Verifying the revision"
+            /></a>
+          </details>
+          <details>
+            <summary>Recovering after a restart</summary>
+            <p>
+              The controller will check the PR for each managed namespace. An open PR can resume
+              reconciliation, a confirmed closure triggers cleanup, and an unknown state leaves the
+              preview in place.
+            </p>
+            <a
+              class="art"
+              href="diagrams/lifecycle.png"
+              target="_blank"
+              rel="noopener"
+              aria-label="Open full diagram for Recovering after a restart"
+              ><img loading="lazy" src="diagrams/lifecycle.png" alt="Recovering after a restart"
+            /></a>
+          </details>
+        </section>
+        <footer class="row end">
+          Preview · Controller guide <a href="#overview">Back to top ↑</a>
+        </footer>
+      </main>
+    </div>
+    <script src="guide.js"></script>
+  </body>
+</html>
