@@ -6,7 +6,7 @@
 
 Preview is a Go project for teams that want to review changes without competing for a shared staging environment. The goal is to give each pull request a stable URL like `https://pr-42.dev.example.com`. Reviewers keep the same link as commits change.
 
-**Current status** · The reconciler runs in memory and is covered by Go tests. GitHub integration, Kubernetes deployments, HTTPS routing and automatic cleanup are planned.
+**Current status** · The Go reconciler creates, updates and removes previews in memory. GitHub integration, Kubernetes deployments and HTTPS routing are planned.
 
 ## Run the tests
 
@@ -25,7 +25,9 @@ The repository and PR number identify a preview. The commit SHA identifies the r
 
 [`shouldDeploy`](pullrequest.go#L54) accepts a successful build only when its repository, PR number and commit SHA match the current open PR. This prevents a delayed build for commit A from rolling back a preview after the PR has moved to B.
 
-For an eligible build, [`reconcile`](reconcile.go#L14) looks up the deployment and makes one decision per call.
+[`reconcile`](reconcile.go#L15) checks the PR state first. When a PR closes, it removes that PR's deployment and returns `delete`, even if the rollout is still starting. Repeating the closure returns `none`. If the PR lookup fails, the caller must skip reconciliation and preserve the preview.
+
+For an open PR with an eligible build, the reconciler makes one decision per call.
 
 | Observed state | Action | Effect on the in-memory store |
 | --- | --- | --- |
@@ -34,7 +36,7 @@ For an eligible build, [`reconcile`](reconcile.go#L14) looks up the deployment a
 | The revision matches and is still starting | `wait` | Leave the entry unchanged. |
 | The revision matches and is ready | `none` | Leave the entry unchanged. |
 
-The caller supplies readiness and decides when to check again. Replaying a build while its revision is starting returns `wait` without restarting the rollout. A closed PR currently blocks new deployments and leaves the existing entry in place.
+The caller supplies readiness and decides when to check again. Replaying a build while its revision is starting returns `wait` without restarting the rollout.
 
 ## Planned architecture
 
@@ -85,7 +87,8 @@ The controller will compare open pull requests with the namespaces it owns after
 ## Roadmap
 
 - [x] Validate build eligibility and reconcile in-memory deployments.
-- [ ] Clean up previews after confirmed PR closure and preserve them on lookup failures.
+- [x] Remove in-memory previews for closed PRs.
+- [ ] Preserve previews when a live PR lookup fails.
 - [ ] Read live PR and build state from GitHub.
 - [ ] Reconcile Kubernetes workloads and verify the revision served over HTTPS.
 - [ ] Provision shared GKE infrastructure with Terraform.

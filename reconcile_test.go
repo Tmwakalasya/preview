@@ -57,24 +57,55 @@ func TestReconcileNewRevision(t *testing.T) {
 	}
 }
 
+func TestReconcileClosedPR(t *testing.T) {
+	pr := PullRequest{Repository: "payments-api", PRNumber: 42, CommitSHA: "def456", IsOpen: false}
+	key := PullRequestKey{RepoName: pr.Repository, PRNumber: pr.PRNumber}
+	other := PullRequestKey{RepoName: "auth-service", PRNumber: 42}
+	want := map[PullRequestKey]Deployment{
+		other: {Key: other, CommitSHA: "xyz789", IsReady: true},
+	}
+	build := Build{Repository: pr.Repository, PRNumber: pr.PRNumber, CommitSHA: pr.CommitSHA, Succeeded: true}
+
+	for _, tt := range []struct {
+		name  string
+		ready bool
+		build Build
+	}{
+		{"ready with successful build", true, build},
+		{"starting without a build result", false, Build{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deployments := maps.Clone(want)
+			deployments[key] = Deployment{Key: key, CommitSHA: pr.CommitSHA, IsReady: tt.ready}
+
+			// Deliver the same closure twice. Only the first call removes a preview.
+			for _, wantAction := range []string{actionDelete, actionNone} {
+				action, err := reconcile(deployments, pr, tt.build)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if action != wantAction || !maps.Equal(deployments, want) {
+					t.Fatalf("got %q and %+v, want %q and %+v", action, deployments, wantAction, want)
+				}
+			}
+		})
+	}
+}
+
 func TestReconcileIgnoresIneligibleBuilds(t *testing.T) {
 	pr := PullRequest{Repository: "payments-api", PRNumber: 42, CommitSHA: "def456", IsOpen: true}
 	build := Build{Repository: "payments-api", PRNumber: 42, CommitSHA: "def456", Succeeded: true}
 	key := PullRequestKey{RepoName: pr.Repository, PRNumber: pr.PRNumber}
-	closed := pr
-	closed.IsOpen = false
 	stale, failed := build, build
 	stale.CommitSHA = "abc123"
 	failed.Succeeded = false
 
 	for _, tt := range []struct {
 		name  string
-		pr    PullRequest
 		build Build
 	}{
-		{"late build for an older commit", pr, stale},
-		{"failed build", pr, failed},
-		{"closed PR", closed, build},
+		{"late build for an older commit", stale},
+		{"failed build", failed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			deployments := make(map[PullRequestKey]Deployment)
@@ -83,7 +114,7 @@ func TestReconcileIgnoresIneligibleBuilds(t *testing.T) {
 					deployments[key] = Deployment{Key: key, CommitSHA: "def456", IsReady: true}
 				}
 				before := maps.Clone(deployments)
-				action, err := reconcile(deployments, tt.pr, tt.build)
+				action, err := reconcile(deployments, pr, tt.build)
 				if err != nil {
 					t.Fatal(err)
 				}
