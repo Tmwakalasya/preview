@@ -17,8 +17,6 @@ go test ./...
 go test -v -run '^TestReconcile' ./...
 ```
 
-Start with [`TestReconcileRepeatedBuild`](reconcile_test.go#L8). It delivers the same successful build for PR #42 several times, marks the deployment ready, then removes it to simulate a missing preview.
-
 ## How reconciliation works
 
 The repository and PR number identify a preview. The commit SHA identifies the revision it should serve. A new commit changes the revision while keeping the same preview.
@@ -40,47 +38,37 @@ The caller supplies readiness and decides when to check again. Replaying a build
 
 ## Planned architecture
 
-The first deployment target is one stateless application in a trusted repository on Google Kubernetes Engine (GKE). Each preview will have its own namespace, Deployment, Service and HTTPRoute. All previews will share a cluster and an HTTPS Gateway.
+The initial Google Kubernetes Engine (GKE) deployment will support one stateless application from a trusted repository. Each pull request will have its own namespace, Deployment, Service and HTTPRoute. A shared HTTPS Gateway will route requests by hostname so reviewers can keep the same URL across revisions.
+
+GitHub Actions will publish each image to Artifact Registry. The controller will deploy the image by digest only if the build still matches the latest commit on the open pull request.
 
 ![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
 
-In this example, PR #42 points to commit B (purple) while the preview still serves A (green). [Edit the architecture diagram in Excalidraw](docs/diagrams/architecture.excalidraw)
+### Rollout verification
 
-### Deployment lifecycle
-
-1. **Build.** GitHub Actions publishes the image to Artifact Registry and records its digest against the commit.
-2. **Reconcile.** The controller checks the current PR and deploys the eligible image by digest.
-3. **Verify.** The controller checks that the preview URL serves the expected revision before reporting success on GitHub.
-4. **Clean up.** After GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies removal.
+During a rollout, the preview URL can return `200 OK` while still serving the previous revision. The controller will report success on GitHub only after it verifies that the URL serves the requested commit.
 
 <details>
-<summary>Deployment sequence for PR #42</summary>
-
-The preview returns `200 OK` at both 3:03 PM and 3:04 PM. Only the second response identifies commit B, so the controller waits until then to report success.
+<summary>Rollout timeline for PR #42</summary>
 
 ![Timeline showing the preview serving A at 3:03 PM and B at 3:04 PM, when the controller reports success.](docs/diagrams/sequence.png)
 
-[Deployment sequence source](docs/diagrams/sequence.excalidraw)
-
 </details>
 
-### Recovery scenarios
+### Cleanup and recovery
 
-The controller will compare open pull requests with the namespaces it owns after a restart. Checking both sets lets it find previews whose pull requests closed while it was offline.
+When GitHub confirms that a pull request has closed or merged, the controller will delete the preview namespace it owns and verify removal. After a restart, it will check each managed namespace against its pull request to catch closures it missed while offline.
 
 | Scenario | Expected behavior |
 | --- | --- |
 | A rollout times out | Mark the deployment as failed for that commit. |
 | A Deployment disappears while its PR is open | Recreate it from the successful build for the current commit. |
 | GitHub times out when the controller checks a PR | Keep the namespace until GitHub confirms the PR is closed. |
-| A PR closes while the controller is offline | On restart, confirm closure and remove any remaining preview resources. |
 
 <details>
 <summary>Controller states and recovery paths</summary>
 
 ![Transitions from waiting to deployment, readiness, failure, retry, and deletion.](docs/diagrams/lifecycle.png)
-
-[Controller state diagram source](docs/diagrams/lifecycle.excalidraw)
 
 </details>
 
