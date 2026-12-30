@@ -1,33 +1,55 @@
-# Preview
+<p align="center">
+  <img src="docs/brand/preview.png" width="112" height="112" alt="">
+</p>
+<h1 align="center">Preview</h1>
+<p align="center">Self-hosted pull request environments for Kubernetes</p>
 
-Preview is a proposed Go controller for pull request environments on Google Kubernetes Engine (GKE). Each GitHub pull request gets a dedicated HTTPS endpoint so reviewers can test changes side by side.
+Preview is a Go project for teams that want to review changes without competing for a shared staging environment. The goal is to give each pull request a stable URL like `https://pr-42.dev.example.com`. Reviewers keep the same link as commits change.
 
-For example, PR #42 keeps the same URL, `https://pr-42.dev.example.com`, across commits. When the PR closes or merges, the controller removes its environment.
+**Current status** · The reconciler runs in memory and is covered by Go tests. GitHub integration, Kubernetes deployments, HTTPS routing and automatic cleanup are planned.
 
-> **Status** · Design phase. The diagrams and workflows describe the planned behavior.
+## Run the tests
 
-## Architecture
+Use Go 1.25 or later from the repository root. The tests run locally without a cluster or cloud credentials.
 
-The initial design supports one stateless application in a trusted repository. Each preview has its own Kubernetes namespace, Deployment, Service, and HTTPRoute. All previews share a cluster and an HTTPS Gateway.
+```sh
+go test ./...
+go test -v -run '^TestReconcile' ./...
+```
+
+Start with [`TestReconcileRepeatedBuild`](reconcile_test.go#L8). It delivers the same successful build for PR #42 several times, marks the deployment ready, then removes it to simulate a missing preview.
+
+## How reconciliation works
+
+The repository and PR number identify a preview. The commit SHA identifies the revision it should serve. A new commit changes the revision while keeping the same preview.
+
+[`shouldDeploy`](pullrequest.go#L54) accepts a successful build only when its repository, PR number and commit SHA match the current open PR. This prevents a delayed build for commit A from rolling back a preview after the PR has moved to B.
+
+For an eligible build, [`reconcile`](reconcile.go#L14) looks up the deployment and makes one decision per call.
+
+| Observed state | Action | Effect on the in-memory store |
+| --- | --- | --- |
+| No deployment exists | `create` | Add the requested revision with readiness set to false. |
+| The stored revision differs | `update` | Replace the revision and reset readiness. |
+| The revision matches and is still starting | `wait` | Leave the entry unchanged. |
+| The revision matches and is ready | `none` | Leave the entry unchanged. |
+
+The caller supplies readiness and decides when to check again. Replaying a build while its revision is starting returns `wait` without restarting the rollout. A closed PR currently blocks new deployments and leaves the existing entry in place.
+
+## Planned architecture
+
+The first deployment target is one stateless application in a trusted repository on Google Kubernetes Engine (GKE). Each preview will have its own namespace, Deployment, Service and HTTPRoute. All previews will share a cluster and an HTTPS Gateway.
 
 ![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
 
-PR #42 points to commit B (purple) while GKE still serves A (green). The controller checks that B passed its build before updating the deployment. [Architecture source](docs/diagrams/architecture.excalidraw)
+In this example, PR #42 points to commit B (purple) while the preview still serves A (green). [Edit the architecture diagram in Excalidraw](docs/diagrams/architecture.excalidraw)
 
-| Component | Responsibility |
-| --- | --- |
-| GitHub | Records the pull request state, current commit, and deployment status. |
-| GitHub Actions | Builds the commit, pushes the image to Artifact Registry, and records its digest. |
-| Go controller | Compares the pull request with the running environment, applies changes, and reports readiness. |
-| GKE | Runs the application and routes each preview hostname to its Service. |
-| Terraform | Provisions the infrastructure shared across previews. |
+### Deployment lifecycle
 
-## Deployment lifecycle
-
-1. **Build.** GitHub Actions publishes an image and associates its digest with the commit.
-2. **Reconcile.** The controller checks that the pull request is still open and the build matches its current commit. It creates or updates the workload using the image digest.
-3. **Verify.** The controller waits for the rollout and checks that the preview URL serves the expected revision before reporting success on GitHub.
-4. **Clean up.** Once GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies that it is gone.
+1. **Build.** GitHub Actions publishes the image to Artifact Registry and records its digest against the commit.
+2. **Reconcile.** The controller checks the current PR and deploys the eligible image by digest.
+3. **Verify.** The controller checks that the preview URL serves the expected revision before reporting success on GitHub.
+4. **Clean up.** After GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies removal.
 
 <details>
 <summary>Deployment sequence for PR #42</summary>
@@ -40,13 +62,12 @@ The preview returns `200 OK` at both 3:03 PM and 3:04 PM. Only the second respon
 
 </details>
 
-## Failure recovery
+### Recovery scenarios
 
-After a restart, the controller checks both open pull requests and the namespaces it owns. This lets it find previews whose pull requests closed while it was offline.
+The controller will compare open pull requests with the namespaces it owns after a restart. Checking both sets lets it find previews whose pull requests closed while it was offline.
 
 | Scenario | Expected behavior |
 | --- | --- |
-| The build for commit A finishes after the build for B | Ignore A if B is still the current commit. |
 | A rollout times out | Mark the deployment as failed for that commit. |
 | A Deployment disappears while its PR is open | Recreate it from the successful build for the current commit. |
 | GitHub times out when the controller checks a PR | Keep the namespace until GitHub confirms the PR is closed. |
@@ -60,3 +81,11 @@ After a restart, the controller checks both open pull requests and the namespace
 [Controller state diagram source](docs/diagrams/lifecycle.excalidraw)
 
 </details>
+
+## Roadmap
+
+- [x] Validate build eligibility and reconcile in-memory deployments.
+- [ ] Clean up previews after confirmed PR closure and preserve them on lookup failures.
+- [ ] Read live PR and build state from GitHub.
+- [ ] Reconcile Kubernetes workloads and verify the revision served over HTTPS.
+- [ ] Provision shared GKE infrastructure with Terraform.
