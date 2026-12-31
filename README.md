@@ -31,7 +31,7 @@ The first deployment will support one stateless application from a trusted repos
 
 ## Run the tests
 
-Use Go 1.25 or later. The package uses the standard library and requires no cluster or cloud credentials.
+Use Go 1.26 or later from the repository root. The tests run locally without a cluster or cloud credentials.
 
 ```sh
 go test ./...
@@ -46,7 +46,8 @@ go test -v -run '^TestIsRolloutComplete$' ./...
 
 ## How Preview chooses a revision
 
-The repository and PR number identify the environment. The commit SHA identifies the revision. If a PR moves from commit A to B while a build for A is still running, a late success for A must leave the preview unchanged.
+[`Reconcile`](reconcile.go#L15) checks the PR state first. When a PR closes, it removes that PR's deployment and returns `delete`, even if the rollout is still starting. Repeating the closure returns `none`. If the PR lookup fails, the caller must skip reconciliation and preserve the preview.
+
 
 [`shouldDeploy`](pullrequest.go#L54) requires an open PR, a successful build, and matching repository, PR number and nonempty commit SHA. [`reconcile`](reconcile.go#L15) compares those inputs with the stored deployment and returns one action per call.
 
