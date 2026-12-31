@@ -10,6 +10,25 @@ Preview is a Go controller in development for teams that share a staging environ
 
 [Explore the interactive controller guide](https://tmwakalasya.github.io/preview/) · [Reconciliation tests](reconcile_test.go) · [Rollout tests](kubernetes_test.go)
 
+## Planned GKE architecture
+
+The first deployment will support one stateless application from a trusted repository on Google Kubernetes Engine (GKE). Terraform will provision the shared infrastructure. The controller will manage each PR's resources inside the cluster.
+
+![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
+
+1. **Build.** GitHub Actions publishes an image to Artifact Registry and records its digest against the commit.
+2. **Deploy.** The controller checks the current PR head and deploys the matching image by digest into a namespace dedicated to the PR.
+3. **Route.** A shared HTTPS Gateway uses each preview's HTTPRoute to send requests to its Service. The hostname stays stable as pods change.
+4. **Verify.** The controller checks the rollout and verifies the revision served at the preview URL. An HTTP `200` alone can come from an old pod.
+5. **Clean up.** After GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies removal.
+
+<details>
+<summary>Deployment timeline for PR #42</summary>
+
+![Timeline showing the preview serving A at 3:03 PM and B at 3:04 PM, when the controller reports success.](docs/diagrams/sequence.png)
+
+</details>
+
 ## Run the tests
 
 Use Go 1.25 or later. The package uses the standard library and requires no cluster or cloud credentials.
@@ -59,26 +78,7 @@ The [rollout tests](kubernetes_test.go) model that overlap and the final state.
 
 This check operates on a supplied snapshot. It cannot establish whether Kubernetes has observed the latest Deployment generation or which commit the URL serves. The planned controller will verify both before reporting success to GitHub.
 
-## Planned GKE architecture
-
-The first deployment will support one stateless application from a trusted repository on Google Kubernetes Engine (GKE). Terraform will provision the shared infrastructure. The controller will manage each PR's resources inside the cluster.
-
-![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
-
-1. **Build.** GitHub Actions publishes an image to Artifact Registry and records its digest against the commit.
-2. **Deploy.** The controller checks the current PR head and deploys the matching image by digest into a namespace dedicated to the PR.
-3. **Route.** A shared HTTPS Gateway uses each preview's HTTPRoute to send requests to its Service. The hostname stays stable as pods change.
-4. **Verify.** The controller checks the rollout and verifies the revision served at the preview URL. An HTTP `200` alone can come from an old pod.
-5. **Clean up.** After GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies removal.
-
-<details>
-<summary>Deployment timeline for PR #42</summary>
-
-![Timeline showing the preview serving A at 3:03 PM and B at 3:04 PM, when the controller reports success.](docs/diagrams/sequence.png)
-
-</details>
-
-### Recovery behavior
+## Planned recovery behavior
 
 | Scenario | Planned response |
 | --- | --- |
