@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/preview.png" width="112" height="112" alt="">
+  <img src="docs/brand/pip.svg" width="112" height="112" alt="Pip, the Preview mascot">
 </p>
 <h1 align="center">Preview</h1>
 <p align="center">Self-hosted pull request environments for Kubernetes</p>
