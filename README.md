@@ -4,68 +4,88 @@
 <h1 align="center">Preview</h1>
 <p align="center">Self-hosted pull request environments for Kubernetes</p>
 
-Preview is a Go project for teams that want to review changes without competing for a shared staging environment. The goal is to give each pull request a stable URL like `https://pr-42.dev.example.com`. Reviewers keep the same link as commits change.
+Preview is a Go controller in development for teams that share a staging environment. The goal is to give each pull request its own URL, such as `https://pr-42.dev.example.com`. Reviewers keep the same link across commits, and closing the pull request removes its environment.
 
-**Current status** · The Go reconciler creates, updates and removes previews in memory. GitHub integration, Kubernetes deployments and HTTPS routing are planned.
+**Project status** · The Go package reconciles previews in memory and evaluates Kubernetes rollout counts in a separate function. The tests run locally. GitHub events, the Kubernetes API and HTTPS routing are planned integrations.
 
-[Explore the controller](https://tmwakalasya.github.io/preview/) to see how PR status, build results and deployment readiness affect the next action.
+[Explore the interactive controller guide](https://tmwakalasya.github.io/preview/) · [Reconciliation tests](reconcile_test.go) · [Rollout tests](kubernetes_test.go)
 
 ## Run the tests
 
-Use Go 1.25 or later from the repository root. The tests run locally without a cluster or cloud credentials.
+Use Go 1.25 or later. The package uses the standard library and requires no cluster or cloud credentials.
 
 ```sh
 go test ./...
-go test -v -run '^TestReconcile' ./...
 ```
 
-## How reconciliation works
+To inspect individual reconciliation decisions and rollout scenarios, run the focused tests in verbose mode.
 
-The repository and PR number identify a preview. The commit SHA identifies the revision it should serve. A new commit changes the revision while keeping the same preview.
+```sh
+go test -v -run '^TestReconcile' ./...
+go test -v -run '^TestIsRolloutComplete$' ./...
+```
 
-[`shouldDeploy`](pullrequest.go#L54) accepts a successful build only when its repository, PR number and commit SHA match the current open PR. This prevents a delayed build for commit A from rolling back a preview after the PR has moved to B.
+## How Preview chooses a revision
 
-[`reconcile`](reconcile.go#L15) checks the PR state first. When a PR closes, it removes that PR's deployment and returns `delete`, even if the rollout is still starting. Repeating the closure returns `none`. If the PR lookup fails, the caller must skip reconciliation and preserve the preview.
+The repository and PR number identify the environment. The commit SHA identifies the revision. If a PR moves from commit A to B while a build for A is still running, a late success for A must leave the preview unchanged.
 
-For an open PR with an eligible build, the reconciler makes one decision per call.
+[`shouldDeploy`](pullrequest.go#L54) requires an open PR, a successful build, and matching repository, PR number and nonempty commit SHA. [`reconcile`](reconcile.go#L15) compares those inputs with the stored deployment and returns one action per call.
 
-| Observed state | Action | Effect on the in-memory store |
+| PR and build state | Stored preview | Action |
 | --- | --- | --- |
-| No deployment exists | `create` | Add the requested revision with readiness set to false. |
-| The stored revision differs | `update` | Replace the revision and reset readiness. |
-| The revision matches and is still starting | `wait` | Leave the entry unchanged. |
-| The revision matches and is ready | `none` | Leave the entry unchanged. |
+| Closed PR | Present, including a rollout in progress | `delete` |
+| Closed PR | Already absent | `none` |
+| Open PR, failed or mismatched build | Any | `none` |
+| Open PR, eligible build | Absent | `create` |
+| Open PR, eligible build | Different commit | `update` |
+| Open PR, eligible build | Same commit, still starting | `wait` |
+| Open PR, eligible build | Same commit, ready | `none` |
 
-The caller supplies readiness and decides when to check again. Replaying a build while its revision is starting returns `wait` without restarting the rollout.
+Creating or updating a preview resets its readiness. Repeating a build while its rollout is in progress leaves the rollout alone. The caller supplies readiness and must skip reconciliation if the PR lookup fails.
 
-## Planned architecture
+## Why five available replicas can be misleading
 
-The initial Google Kubernetes Engine (GKE) deployment will support one stateless application from a trusted repository. Each pull request will have its own namespace, Deployment, Service and HTTPRoute. A shared HTTPS Gateway will route requests by hostname so reviewers can keep the same URL across revisions.
+During a local Nginx rollout on OrbStack, the Deployment targeted five replicas with `maxSurge: 1` and `maxUnavailable: 0`. At one point, four new pods and one old pod were ready. The fifth new pod was still starting. A reviewer could still reach the previous revision.
 
-GitHub Actions will publish each image to Artifact Registry. The controller will deploy the image by digest only if the build still matches the latest commit on the open pull request.
+The [rollout tests](kubernetes_test.go) model that overlap and the final state.
+
+| Snapshot | Desired | Updated | Available | Total | Count check |
+| --- | ---: | ---: | ---: | ---: | --- |
+| One old pod still serving | 5 | 5 | 5 | 6 | Incomplete |
+| All replacements available | 5 | 5 | 5 | 5 | Complete |
+| Scaled to zero | 0 | 0 | 0 | 0 | Incomplete |
+
+[`isRolloutComplete`](kubernetes.go) requires a positive desired count and exact matches for updated, available and total replicas. The total catches the extra pod in the first row. A preview with zero replicas cannot serve a reviewer.
+
+This check operates on a supplied snapshot. It cannot establish whether Kubernetes has observed the latest Deployment generation or which commit the URL serves. The planned controller will verify both before reporting success to GitHub.
+
+## Planned GKE architecture
+
+The first deployment will support one stateless application from a trusted repository on Google Kubernetes Engine (GKE). Terraform will provision the shared infrastructure. The controller will manage each PR's resources inside the cluster.
 
 ![GitHub Actions publishes an image, the Go controller reconciles the PR namespace, and the shared Gateway routes reviewers to ready pods.](docs/diagrams/architecture.png)
 
-### Rollout verification
-
-During a rollout, the preview URL can return `200 OK` while still serving the previous revision. The controller will report success on GitHub only after it verifies that the URL serves the requested commit.
+1. **Build.** GitHub Actions publishes an image to Artifact Registry and records its digest against the commit.
+2. **Deploy.** The controller checks the current PR head and deploys the matching image by digest into a namespace dedicated to the PR.
+3. **Route.** A shared HTTPS Gateway uses each preview's HTTPRoute to send requests to its Service. The hostname stays stable as pods change.
+4. **Verify.** The controller checks the rollout and verifies the revision served at the preview URL. An HTTP `200` alone can come from an old pod.
+5. **Clean up.** After GitHub confirms closure or merge, the controller deletes the namespace it owns and verifies removal.
 
 <details>
-<summary>Rollout timeline for PR #42</summary>
+<summary>Deployment timeline for PR #42</summary>
 
 ![Timeline showing the preview serving A at 3:03 PM and B at 3:04 PM, when the controller reports success.](docs/diagrams/sequence.png)
 
 </details>
 
-### Cleanup and recovery
+### Recovery behavior
 
-When GitHub confirms that a pull request has closed or merged, the controller will delete the preview namespace it owns and verify removal. After a restart, it will check each managed namespace against its pull request to catch closures it missed while offline.
-
-| Scenario | Expected behavior |
+| Scenario | Planned response |
 | --- | --- |
-| A rollout times out | Mark the deployment as failed for that commit. |
-| A Deployment disappears while its PR is open | Recreate it from the successful build for the current commit. |
-| GitHub times out when the controller checks a PR | Keep the namespace until GitHub confirms the PR is closed. |
+| GitHub times out during a PR lookup | Preserve the preview and check again before taking action. |
+| A rollout times out | Report failure for the affected commit. |
+| A Deployment disappears while the PR is open | Recreate it from the successful build for the current commit. |
+| A PR closes while the controller is offline | On restart, compare managed namespaces with GitHub state and clean up confirmed closures. |
 
 <details>
 <summary>Controller states and recovery paths</summary>
@@ -73,12 +93,3 @@ When GitHub confirms that a pull request has closed or merged, the controller wi
 ![Transitions from waiting to deployment, readiness, failure, retry, and deletion.](docs/diagrams/lifecycle.png)
 
 </details>
-
-## Roadmap
-
-- [x] Validate build eligibility and reconcile in-memory deployments.
-- [x] Remove in-memory previews for closed PRs.
-- [ ] Preserve previews when a live PR lookup fails.
-- [ ] Read live PR and build state from GitHub.
-- [ ] Reconcile Kubernetes workloads and verify the revision served over HTTPS.
-- [ ] Provision shared GKE infrastructure with Terraform.
