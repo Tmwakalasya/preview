@@ -65,8 +65,8 @@ func TestShouldDeployMatchingBuild(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pr := PullRequest{Repository: tt.repo, PRNumber: tt.prNumber, CommitSHA: tt.sha, IsOpen: true}
 			build := Build{Repository: tt.repo, PRNumber: tt.prNumber, CommitSHA: tt.sha, Succeeded: true}
-			if got := shouldDeploy(pr, build); got != tt.want {
-				t.Errorf("shouldDeploy() = %t, want %t", got, tt.want)
+			if got := ShouldDeploy(pr, build); got != tt.want {
+				t.Errorf("ShouldDeploy() = %t, want %t", got, tt.want)
 			}
 		})
 	}
@@ -96,40 +96,8 @@ func TestShouldDeployRejectsIneligibleBuild(t *testing.T) {
 		{"outdated commit", pr, stale},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if shouldDeploy(tt.pr, tt.build) {
-				t.Error("shouldDeploy() = true, want false")
-			}
-		})
-	}
-}
-
-func TestFetchDeployment(t *testing.T) {
-	payments := PullRequestKey{RepoName: "payments-api", PRNumber: 42}
-	auth := PullRequestKey{RepoName: "auth-service", PRNumber: 42}
-	ready := Deployment{Key: payments, CommitSHA: "abc123", IsReady: true}
-	starting := Deployment{Key: auth, CommitSHA: "def456", IsReady: false}
-	deployments := map[PullRequestKey]Deployment{
-		payments: ready,
-		auth:     starting,
-	}
-
-	tests := []struct {
-		name   string
-		key    PullRequestKey
-		want   Deployment
-		wantOK bool
-	}{
-		{"ready deployment", payments, ready, true},
-		{"same PR number in another repo, still starting", auth, starting, true},
-		{"missing PR", PullRequestKey{RepoName: "payments-api", PRNumber: 43}, Deployment{}, false},
-		{"missing repository", PullRequestKey{RepoName: "billing-api", PRNumber: 42}, Deployment{}, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := fetchDeployment(deployments, tt.key)
-			if got != tt.want || ok != tt.wantOK {
-				t.Errorf("fetchDeployment(%+v) = (%+v, %t), want (%+v, %t)", tt.key, got, ok, tt.want, tt.wantOK)
+			if ShouldDeploy(tt.pr, tt.build) {
+				t.Error("ShouldDeploy() = true, want false")
 			}
 		})
 	}

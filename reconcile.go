@@ -1,27 +1,27 @@
 package preview
 
 const (
-	actionCreate = "create"
-	actionUpdate = "update"
-	actionDelete = "delete"
-	actionWait   = "wait"
-	actionNone   = "none"
+	ActionCreate = "create"
+	ActionUpdate = "update"
+	ActionDelete = "delete"
+	ActionWait   = "wait"
+	ActionNone   = "none"
 )
 
-// reconcile decides what to do with one PR's preview and returns the deployment
+// Reconcile decides what to do with one PR's preview and returns the deployment
 // to keep afterwards. A nil current means no preview exists yet, and a nil result
 // means no preview should exist.
 // The caller must skip reconciliation if the PR lookup failed.
-func reconcile(current *Deployment, pr PullRequest, build Build) (string, *Deployment) {
+func Reconcile(current *Deployment, pr PullRequest, build Build) (string, *Deployment) {
 	if !pr.IsOpen {
 		if current != nil {
-			return actionDelete, nil
+			return ActionDelete, nil
 		}
-		return actionNone, nil
+		return ActionNone, nil
 	}
 
-	if !shouldDeploy(pr, build) {
-		return actionNone, current
+	if !ShouldDeploy(pr, build) {
+		return ActionNone, current
 	}
 
 	// Each new revision starts unready, even if the previous one was ready.
@@ -29,12 +29,12 @@ func reconcile(current *Deployment, pr PullRequest, build Build) (string, *Deplo
 	next := &Deployment{Key: key, CommitSHA: build.CommitSHA}
 	switch {
 	case current == nil:
-		return actionCreate, next
+		return ActionCreate, next
 	case current.CommitSHA != next.CommitSHA:
-		return actionUpdate, next
+		return ActionUpdate, next
 	case !current.IsReady:
-		return actionWait, current
+		return ActionWait, current
 	default:
-		return actionNone, current
+		return ActionNone, current
 	}
 }

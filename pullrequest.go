@@ -51,7 +51,7 @@ func fetchPullRequest(prs map[PullRequestKey]PullRequest, repoName string, prNum
 	return pr, nil
 }
 
-func shouldDeploy(pr PullRequest, build Build) bool {
+func ShouldDeploy(pr PullRequest, build Build) bool {
 	return pr.IsOpen &&
 		build.Succeeded &&
 		pr.Repository != "" &&
@@ -60,10 +60,4 @@ func shouldDeploy(pr PullRequest, build Build) bool {
 		pr.PRNumber == build.PRNumber &&
 		pr.CommitSHA != "" &&
 		pr.CommitSHA == build.CommitSHA
-}
-
-// fetchDeployment reports whether a deployment exists, regardless of its readiness.
-func fetchDeployment(deployments map[PullRequestKey]Deployment, key PullRequestKey) (Deployment, bool) {
-	deployment, ok := deployments[key]
-	return deployment, ok
 }
