@@ -1,7 +1,5 @@
 package preview
 
-import "errors"
-
 const (
 	actionCreate = "create"
 	actionUpdate = "update"
@@ -10,39 +8,33 @@ const (
 	actionNone   = "none"
 )
 
-// reconcile uses the latest PR state to manage its in-memory deployment.
+// reconcile decides what to do with one PR's preview and returns the deployment
+// to keep afterwards. A nil current means no preview exists yet, and a nil result
+// means no preview should exist.
 // The caller must skip reconciliation if the PR lookup failed.
-func reconcile(deployments map[PullRequestKey]Deployment, pr PullRequest, build Build) (string, error) {
-	key := PullRequestKey{RepoName: pr.Repository, PRNumber: pr.PRNumber}
-	current, exists := fetchDeployment(deployments, key)
-
+func reconcile(current *Deployment, pr PullRequest, build Build) (string, *Deployment) {
 	if !pr.IsOpen {
-		if exists {
-			delete(deployments, key)
+		if current != nil {
 			return actionDelete, nil
 		}
 		return actionNone, nil
 	}
 
 	if !shouldDeploy(pr, build) {
-		return actionNone, nil
-	}
-	if deployments == nil {
-		return "", errors.New("deployment map is not initialized")
+		return actionNone, current
 	}
 
 	// Each new revision starts unready, even if the previous one was ready.
-	next := Deployment{Key: key, CommitSHA: build.CommitSHA}
+	key := PullRequestKey{RepoName: pr.Repository, PRNumber: pr.PRNumber}
+	next := &Deployment{Key: key, CommitSHA: build.CommitSHA}
 	switch {
-	case !exists:
-		deployments[key] = next
-		return actionCreate, nil
+	case current == nil:
+		return actionCreate, next
 	case current.CommitSHA != next.CommitSHA:
-		deployments[key] = next
-		return actionUpdate, nil
+		return actionUpdate, next
 	case !current.IsReady:
-		return actionWait, nil
+		return actionWait, current
 	default:
-		return actionNone, nil
+		return actionNone, current
 	}
 }

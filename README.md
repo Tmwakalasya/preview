@@ -12,7 +12,7 @@ Preview is a Go project for teams that want to review changes without competing 
 
 ## Run the tests
 
-Use Go 1.25 or later from the repository root. The tests run locally without a cluster or cloud credentials.
+Use Go 1.26 or later from the repository root. The tests run locally without a cluster or cloud credentials.
 
 ```sh
 go test ./...
