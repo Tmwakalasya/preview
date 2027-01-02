@@ -6,7 +6,7 @@
 
 Preview is a Go controller in development for teams that share a staging environment. The goal is to give each pull request its own URL, such as `https://pr-42.dev.example.com`. Reviewers keep the same link across commits, and closing the pull request removes its environment.
 
-**Project status** · The Go package reconciles previews in memory and evaluates Kubernetes rollout counts in a separate function. The tests run locally. GitHub events, the Kubernetes API and HTTPS routing are planned integrations.
+**Project status** · Preview reconciles PRs and builds in memory. Separately, it can use a selected kubeconfig context to read a Kubernetes Deployment and check its rollout. Connecting those checks to reconciliation, handling GitHub events and routing HTTPS traffic are still planned.
 
 [Explore the interactive controller guide](https://tmwakalasya.github.io/preview/) · [Reconciliation tests](reconcile_test.go) · [Rollout tests](kubernetes_test.go)
 
@@ -31,7 +31,7 @@ The first deployment will support one stateless application from a trusted repos
 
 ## Run the tests
 
-Use Go 1.25 or later. The package uses the standard library and requires no cluster or cloud credentials.
+Use Go 1.27 or later. Preview reads Deployments through `client-go`. The tests use a fake Kubernetes client and a temporary kubeconfig, so you can run them without a cluster or cloud credentials.
 
 ```sh
 go test ./...
@@ -41,7 +41,7 @@ To inspect individual reconciliation decisions and rollout scenarios, run the fo
 
 ```sh
 go test -v -run '^TestReconcile' ./...
-go test -v -run '^TestIsRolloutComplete$' ./...
+go test -v -run '^Test(IsRolloutComplete|FetchRolloutStatus|NewKubernetesClient)' ./...
 ```
 
 ## How Preview chooses a revision
@@ -66,17 +66,18 @@ Creating or updating a preview resets its readiness. Repeating a build while its
 
 During a local Nginx rollout on OrbStack, the Deployment targeted five replicas with `maxSurge: 1` and `maxUnavailable: 0`. At one point, four new pods and one old pod were ready. The fifth new pod was still starting. A reviewer could still reach the previous revision.
 
-The [rollout tests](kubernetes_test.go) model that overlap and the final state.
+The [rollout tests](kubernetes_test.go) cover that overlap and a second way the counts can mislead you. After an image change, the Deployment can still report five healthy replicas from the previous generation.
 
-| Snapshot | Desired | Updated | Available | Total | Count check |
-| --- | ---: | ---: | ---: | ---: | --- |
-| One old pod still serving | 5 | 5 | 5 | 6 | Incomplete |
-| All replacements available | 5 | 5 | 5 | 5 | Complete |
-| Scaled to zero | 0 | 0 | 0 | 0 | Incomplete |
+| Snapshot | Desired | Updated | Available | Total | Generation | Observed | Rollout |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Status still reflects generation 4 | 5 | 5 | 5 | 5 | 5 | 4 | Incomplete |
+| One old pod still serving | 5 | 5 | 5 | 6 | 5 | 5 | Incomplete |
+| All replacements available | 5 | 5 | 5 | 5 | 5 | 5 | Complete |
+| Scaled to zero | 0 | 0 | 0 | 0 | 6 | 6 | Incomplete |
 
-[`isRolloutComplete`](kubernetes.go) requires a positive desired count and exact matches for updated, available and total replicas. The total catches the extra pod in the first row. A preview with zero replicas cannot serve a reviewer.
+[`fetchRolloutStatus`](kubernetes.go) reads the replica counts and both generations from one Deployment. [`isRolloutComplete`](kubernetes.go) requires the controller's `status.observedGeneration` to match `metadata.generation`. The desired count must be positive, and updated, available and total replicas must each equal that count.
 
-This check operates on a supplied snapshot. It cannot establish whether Kubernetes has observed the latest Deployment generation or which commit the URL serves. The planned controller will verify both before reporting success to GitHub.
+This tells us whether the rollout was complete when we read the Deployment. We still plan to verify which commit the preview URL serves before reporting success to GitHub.
 
 ## Planned recovery behavior
 
